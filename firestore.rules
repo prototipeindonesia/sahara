@@ -1,0 +1,54 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isAdmin() {
+      return signedIn() &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role in ['admin', 'superadmin'];
+    }
+    match /users/{uid} {
+      allow create: if signedIn() && request.auth.uid == uid
+        && request.resource.data.role == 'customer';
+      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
+      allow update: if isAdmin() || (signedIn() && request.auth.uid == uid && request.resource.data.role == resource.data.role);
+      allow delete: if isAdmin();
+    }
+    match /templates/{id} {
+      allow read: if resource.data.active == true || isAdmin();
+      allow create, update, delete: if isAdmin();
+    }
+    match /orders/{id} {
+      allow create: if signedIn() && request.resource.data.userId == request.auth.uid;
+      allow read: if isAdmin() || (signedIn() && resource.data.userId == request.auth.uid);
+      allow update: if isAdmin() || (signedIn() &&
+        resource.data.userId == request.auth.uid &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['customerNote','updatedAt']));
+      allow delete: if isAdmin();
+    }
+    match /invitations/{id} {
+      allow read: if resource.data.published == true ||
+        (signedIn() && resource.data.userId == request.auth.uid) || isAdmin();
+      allow create: if signedIn() && request.resource.data.userId == request.auth.uid;
+      allow update: if isAdmin() || (signedIn() &&
+        resource.data.userId == request.auth.uid &&
+        request.resource.data.userId == resource.data.userId);
+      allow delete: if isAdmin() || (signedIn() && resource.data.userId == request.auth.uid);
+      match /rsvps/{rsvpId} {
+        allow read: if isAdmin() || (signedIn() &&
+          get(/databases/$(database)/documents/invitations/$(id)).data.userId == request.auth.uid);
+        allow create: if get(/databases/$(database)/documents/invitations/$(id)).data.published == true;
+        allow update, delete: if isAdmin();
+      }
+      match /wishes/{wishId} {
+        allow read: if isAdmin() || (signedIn() &&
+          get(/databases/$(database)/documents/invitations/$(id)).data.userId == request.auth.uid);
+        allow create: if get(/databases/$(database)/documents/invitations/$(id)).data.published == true;
+        allow update, delete: if isAdmin();
+      }
+      match /guests/{guestId} {
+        allow read, write: if isAdmin() || (signedIn() &&
+          get(/databases/$(database)/documents/invitations/$(id)).data.userId == request.auth.uid);
+      }
+    }
+  }
+}
